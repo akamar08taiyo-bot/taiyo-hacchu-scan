@@ -42,3 +42,17 @@ test('日付・会社の欄の読み方', () => {
   assert.equal(kitDate(''), '');
   assert.equal(kitIssuer([], ['TEL：1', '登録番号 T0000000000000']).regNo, 'T0000000000000');
 });
+
+test('どの行も非課税の見積書で打ち直した合計は、金額のいちばん大きい行で受け持つ（差を捨てない）', () => {
+  const d = kitDocFromEstimate({
+    client: [{name: '見本 花子'}],
+    rows: [
+      {name: '見本の歩行器', qty: '1', unit: '10000', amount: '10000', tax: '0', rate: '0'},
+      {name: '見本の杖', qty: '1', unit: '3000', amount: '3000', tax: '0', rate: '0'},
+    ],
+    summary: [{label: '合計（税込）', value: '12,999'}],
+  });
+  assert.equal(d.items.every((i) => i.rate === '非課税'), true);
+  assert.equal(d.items.reduce((a, i) => a + i.amount + (i.tax || 0), 0), 12999);
+  assert.equal(d.items[0].amount, 9999);
+});

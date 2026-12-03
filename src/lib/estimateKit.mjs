@@ -57,9 +57,15 @@ export function kitDocFromEstimate(est) {
   const shownTotal = num((est.summary || []).find((s) => /合計/.test(s.label || ''))?.value ?? est.totalValue);
   const sum = items.reduce((a, i) => a + (i.amount || 0) + (i.tax || 0), 0);
   const priced = items.filter((i) => Number.isFinite(i.tax) && i.rate !== '非課税');
-  if (Number.isFinite(shownTotal) && priced.length && shownTotal !== sum) {
-    const big = priced.reduce((a, b) => (b.tax > a.tax ? b : a));
-    big.tax += shownTotal - sum;
+  if (Number.isFinite(shownTotal) && shownTotal !== sum) {
+    if (priced.length) {
+      const big = priced.reduce((a, b) => (b.tax > a.tax ? b : a));
+      big.tax += shownTotal - sum;
+    } else {
+      // どの行も非課税（消費税のない見積書）は、金額のいちばん大きい行で受け持つ（前は差を捨てて、窓の合計と印刷の合計がちがった。2026-12-03 のデバッグ）
+      const withAmount = items.filter((i) => Number.isFinite(i.amount));
+      if (withAmount.length) withAmount.reduce((a, b) => (b.amount > a.amount ? b : a)).amount += shownTotal - sum;
+    }
   }
   const notes = [];
   if (cond['納期']) notes.push(`納期：${cond['納期']}`);
