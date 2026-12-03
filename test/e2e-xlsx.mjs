@@ -2,6 +2,7 @@
 //   npm run build && node test/e2e-xlsx.mjs <出力フォルダ>
 // 架空のデータ（見本 花子・見本商事）だけを使う。保存した .xlsx は出力フォルダに置くので、
 // taiyo-excel-export スキルの validate.py・recalc.py・render.sh で検査・画像にできる。
+import {execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {extname, join} from 'node:path';
@@ -99,7 +100,10 @@ const save = async (download, name) => {
   await download.saveAs(file);
   const bytes = readFileSync(file);
   assert.equal(bytes.subarray(0, 2).toString(), 'PK', `${name} は zip（xlsx）`);
-  return {file, text: bytes.toString('utf8')};
+  // 共通の部品の Excel（御見積書）は zip を圧縮しているので、中身の XML を python で取り出してつなぐ
+  let text = bytes.toString('utf8');
+  if (!text.includes('<worksheet')) text = execFileSync('python3', ['-I', '-c', 'import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1])\nprint("".join(z.read(n).decode("utf8","replace") for n in z.namelist() if n.endswith(".xml")))', file], {encoding: 'utf8', maxBuffer: 1 << 26});
+  return {file, text};
 };
 
 // 1) 商品2つ（画像つき）：受注簿の Excel（1点1ページ＋集計）
@@ -144,6 +148,7 @@ const save = async (download, name) => {
   const [pop] = await Promise.all([ctx.waitForEvent('page'), page.getByRole('button', {name: '見積もり作成'}).click()]);
   await pop.waitForLoadState();
   await pop.waitForTimeout(800);
+  await pop.getByRole('button', {name: '✏ 内容を直す'}).click(); // 直せる見積書に切りかえる（初めは共通の御見積書の紙。2026-12-03）
   const qty = pop.locator('[data-field="quantity-0"]');
   await qty.click();
   await pop.keyboard.press('Control+A');
@@ -155,11 +160,9 @@ const save = async (download, name) => {
   const [dl2] = await Promise.all([pop.waitForEvent('download'), pop.locator('#xlsxButton').click()]);
   const {text: est} = await save(dl2, '見積書_複数.xlsx');
   assert.match(dl2.suggestedFilename(), /\.xlsx$/);
-  assert.match(est, /<f>ROUND\([A-Z]+\d+\*[A-Z]+\d+,0\)<\/f><v>25280<\/v>/, '金額＝数量×単価の式（直した数量で）');
-  assert.match(est, /<f>SUM\([A-Z]+\d+:[A-Z]+\d+\)<\/f>/, '小計は明細の和の式');
+  // 申請書・見積書作成（特定福祉用具の販売見積書）と同じ御見積書の Excel（共通の部品 public/taiyo-estimate.js。2026-12-03）
+  assert.match(est, /<f>IF\(F\d+\*H\d+,F\d+\*H\d+,""\)<\/f><v>25280<\/v>/, '金額＝数量×単価の式（直した数量で）');
   assert.match(est, new RegExp(`<v>${shown.total.replace(/[^0-9]/g, '')}</v>`), '合計（税込）は見積書の表示と同じ');
-  assert.match(est, /_xlnm\.Print_Titles/, '明細の見出しを各ページにくり返す');
-  assert.ok(est.includes('御　 見　 積　 書'), '題名（全角の空白はそのまま＋字間）');
   assert.ok(est.includes('見本 花子'), '宛名');
   console.log('見積書（複数）:', dl2.suggestedFilename(), '合計', shown.total);
   await ctx.close();
@@ -180,10 +183,11 @@ const save = async (download, name) => {
   const [pop] = await Promise.all([ctx.waitForEvent('page'), page.getByRole('button', {name: '見積もり作成'}).click()]);
   await pop.waitForLoadState();
   await pop.waitForTimeout(800);
+  await pop.getByRole('button', {name: '✏ 内容を直す'}).click(); // 直せる見積書に切りかえる（初めは共通の御見積書の紙。2026-12-03）
   const [dl2] = await Promise.all([pop.waitForEvent('download'), pop.locator('#xlsxButton').click()]);
   const {text: est} = await save(dl2, '見積書_単品.xlsx');
   assert.match(est, /シャワーチェア 見本A/);
-  assert.match(est, /<f>INT\([A-Z]+\d+\*0\.1\)<\/f><v>1264<\/v>/, '消費税＝金額×10%の切り捨て');
+  assert.match(est, /<v>1264<\/v>/, '消費税＝金額×10%の切り捨て（見積書の表示と同じ）');
   console.log('受注簿（1点）・見積書（単品）: OK');
   await ctx.close();
 }
@@ -300,6 +304,7 @@ for (const products of [[['シャワーチェア 見本A', 'A-100', 15800, 9480]
   await close(pop);
   assert.equal(asked.length, 0, '直していなければ聞かない');
   ({pop, asked} = await open());
+  await pop.getByRole('button', {name: '✏ 内容を直す'}).click(); // 直せる見積書に切りかえる（2026-12-03）
   await pop.locator('[data-field="quantity"], [data-field="quantity-0"]').first().click();
   await pop.keyboard.press('Control+A');
   await pop.keyboard.type('２');
@@ -314,10 +319,12 @@ for (const products of [[['シャワーチェア 見本A', 'A-100', 15800, 9480]
   await close(pop);
   assert.equal(asked.length, 1, 'PDF保存のあとは聞かない');
   ({pop, asked} = await open());
+  await pop.getByRole('button', {name: '✏ 内容を直す'}).click();
   await pop.locator('#addRowButton').click();
   await close(pop);
   assert.equal(asked.length, 1, '行を足したら聞く（OK で閉じる）');
   ({pop, asked} = await open());
+  await pop.getByRole('button', {name: '✏ 内容を直す'}).click();
   await pop.locator('#addRemarkButton').click();
   await Promise.all([pop.waitForEvent('download'), pop.locator('#xlsxButton').click()]);
   await close(pop);

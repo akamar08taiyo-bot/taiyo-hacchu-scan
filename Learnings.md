@@ -821,3 +821,20 @@
 - `test/e2e-pages.mjs`（新規。`npm run build && node test/e2e-pages.mjs`）：①特定福祉用具から2点入れてページを行き来 ②単品の見積書の送料の行を出入り ③8%＋送料の集計 ④手入力の合計のある複数商品の見積書。
   下書き（`hatchu-ai-scan-draft-v1`）・受け取り口を localStorage に入れて始める。公開中の docs/ でも動かし、①〜④のどれも直す前の値（11,000円・¥1,000・11,340円・17,609円）になるのを確かめた。
 - `node --test`（81件。列の重なりのテストを `tokutei-import.test.mjs` に、下書きの印を `order-draft.test.mjs` に）・run-scan-tests 21/21・e2e-xlsx も合格。
+
+## 2026-12-03 御見積書を申請書・見積書作成と同じ形に
+
+### 59. 見積書の窓は、初めに共通の御見積書（特定福祉用具の販売見積書と同じ紙）を見せ、直すときだけ今までの見積書にする
+- 起きた事実：ユーザーの指示「販売受注簿作成ツールでも、申請書作成アプリと全く同じ、色合いや配置などにする。申請書作成アプリの見積書式が最もわかりやすい」。
+  この窓の見積書は水色の独自の形（御見積金額の帯・商品の表・小計の箱）で、ほかのアプリ（見積・提案書作成・チラシ作成（消耗品）・消耗品売上管理）は 2026-12-02 に共通の部品へ切りかえ済みだった。
+- 対処：共通の部品 `public/taiyo-estimate.js`（window.TaiyoEstimate。ソースは akamar08taiyo-bot/- のブランチ claude/care-insurance-auto-transfer-3z0c9n の src/kit/estimate.tsx、
+  `npm run build:kit` → dist-kit/taiyo-estimate.js をそのまま写す。中は直さない）を窓で読む。`main.jsx` の `kit-estimate-begin`〜`end` が窓の HTML の最後に足す：
+  - 窓を開くと `#kitView` に共通の紙（`renderInto`。狭い幅は zoom で縮める）。今までの見積書（`.sheet`）・明細行を追加・備考行を追加・説明の文は隠す。
+  - 「✏ 内容を直す」で今までの直せる見積書に切りかえ、「✔ 直し終わる」で紙を描き直す。営業所を変えても描き直す。
+  - 印刷・PDF保存・Excel保存は、窓の中身を受注簿の画面の `window.__taiyoKitDoc(document)`（`src/lib/estimateKit.mjs` の `kitDocFromEstimate(readEstimateDoc(doc))`）で doc にし、
+    `openPrint`（autoPrint）・`pdf`（受注簿の画面の jsPDF・html2canvas）・`saveXlsx` で出す。受注簿の画面を閉じた・部品が読めないときは今までの見積書のまま（前の処理が動く）。
+  - 金額・消費税は窓の値をそのまま使い（tax: 'lineFloor' で行ごとの消費税を渡す）、窓の「合計（税込）」と違えば差を消費税のいちばん大きい行で受け持つ（第18・55項の手入力の合計も1円も違わない）。
+  - 納期は備考の1行目に「納期：〇〇」、登録番号がなければ T1290001044462（ほかのアプリと同じ写し方）。
+- 確かめ：`test/estimate-kit.test.mjs`（3件）、`test/e2e-pages.mjs` の④に共通の紙の合計＝窓の合計、`test/e2e-xlsx.mjs` は御見積書の Excel を共通の形で確かめるように直した（zip が圧縮なので python で取り出して読む）。
+  直せる欄を押すテストは先に「✏ 内容を直す」を押す。validate.py ALL VALID・recalc.py は空の行の金額の欄（原本どおり）だけ。PDF・印刷の画面を画像で見た。
+- 今後：見積書の窓を直すときは、直せる見積書（`.sheet`）と共通の紙の両方に届くか確かめる（紙は `readEstimateDoc` が読める所だけを出す）。部品を新しくしたら public/taiyo-estimate.js を写し直し、`KIT_ESTIMATE_VERSION` を上げる。

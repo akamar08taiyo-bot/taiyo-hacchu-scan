@@ -4,6 +4,7 @@ import './styles.css';
 import { todayInTokyo } from './lib/businessDate.mjs';
 import { buildOrderXlsx, readOrderSheet, readSummarySheet } from './lib/orderXlsx.mjs';
 import { buildEstimateXlsx, estimateXlsxName, readEstimateDoc } from './lib/estimateXlsx.mjs';
+import { kitDocFromEstimate } from './lib/estimateKit.mjs';
 import { downloadXlsx } from './lib/xlsxBook.mjs';
 import { addressList, mailtoFits, sendMailDraft } from './lib/mailDraft.mjs';
 import { orderPriceTotals, applyPriceEdit, priceOverrides, adoptLegacyManualTotals, parseEntry, PRICE_EDIT_FIELDS } from './lib/orderPricing.mjs';
@@ -1305,6 +1306,8 @@ simpleEstimateHtml = simpleEstimateHtmlReadable;
 // 見積書ウィンドウ(blob)から使えるようにPDF生成の部品を公開する。
 if (typeof window !== `undefined`) { window.__taiyoPdfLibs = { jsPDF: JsPDFClass, html2canvas: html2canvasDefault }; }
 // 見積書ウィンドウの「Excel保存」から使う（その窓の document の中身を読んで、その窓で保存する）。
+/* 見積書の窓の中身 → 共通の御見積書の部品（public/taiyo-estimate.js）の doc（src/lib/estimateKit.mjs。2026-12-03） */
+if (typeof window !== `undefined`) { window.__taiyoKitDoc = (doc) => kitDocFromEstimate(readEstimateDoc(doc)); }
 if (typeof window !== `undefined`) { window.__taiyoXlsx = { estimate(doc) { downloadXlsx(buildEstimateXlsx(readEstimateDoc(doc), `御見積書`), estimateXlsxName(doc), doc); } }; }
 const originalJsPdfSaveForJapaneseFilename = JsPDFClass.prototype.save;
 if (typeof originalJsPdfSaveForJapaneseFilename === 'function') {
@@ -1333,6 +1336,55 @@ simpleEstimateHtml = function(order) {
   return html;
 };
 simpleEstimateHtmlReadable = simpleEstimateHtml;
+
+/* kit-estimate-begin
+   御見積書の窓を、申請書・見積書作成（特定福祉用具の販売見積書）と同じ御見積書にする（ユーザーの指示「販売受注簿作成ツールでも、申請書作成アプリと全く同じ、
+   色合いや配置などにする。申請書作成アプリの見積書式が最もわかりやすい」2026-12-03）。
+   窓を開くと共通の部品（public/taiyo-estimate.js・window.TaiyoEstimate）の紙を見せる。「✏ 内容を直す」で今までの直せる見積書に切りかえ、「✔ 直し終わる」で紙に戻す。
+   印刷・PDF保存・Excel保存は、直した中身（受注簿の画面の __taiyoKitDoc が読む）を共通の部品で出す。部品が読めない・受注簿の画面を閉じたときは今までの見積書のまま */
+const KIT_ESTIMATE_VERSION = '20261203-1';
+function kitEstimateBridge() {
+  const src = (typeof document !== 'undefined' ? new URL('taiyo-estimate.js?v=' + KIT_ESTIMATE_VERSION, document.baseURI).href : 'taiyo-estimate.js');
+  const css = '<style id="kitEstimateCss">'
+    + '#kitView{display:none}'
+    + '.kitMode #kitView{display:block;width:min(100%,900px);margin:24px auto 48px;padding:0 12px;overflow:hidden}'
+    + '.kitMode:not(.kitEditing) .sheet,.kitMode:not(.kitEditing) #addRowButton,.kitMode:not(.kitEditing) #addRemarkButton,.kitMode:not(.kitEditing) .editHint{display:none!important}'
+    + '.kitMode.kitEditing #kitView{display:none}'
+    + '.toolbar #editButton{border-color:#fcd34d;background:#fffbeb;color:#92400e}'
+    + '.kitMode.kitEditing .toolbar #editButton{border-color:#15803d;background:#15803d;color:#fff}'
+    + '@media print{.kitMode:not(.kitEditing) .toolbar{display:none!important}.kitMode #kitView{margin:0;padding:0;width:auto}}'
+    + '</style>';
+  const js = '<script>(function(){var K=window.TaiyoEstimate;if(!K||!K.renderInto)return;'
+    + 'function kitDoc(){var f=null;try{f=window.opener&&window.opener.__taiyoKitDoc}catch(e){f=null}if(!f)return null;try{return f(document)}catch(e){return null}}'
+    + 'function fileName(){return String(document.title||"御見積").replace(/[\\/:*?"<>|]/g,"").trim()||"御見積"}'
+    + 'var root=document.documentElement,view=document.getElementById("kitView");if(!view||!kitDoc())return;'
+    + 'root.classList.add("kitMode");'
+    + 'var pages=document.createElement("div");pages.id="kitPages";view.appendChild(pages);'
+    + 'function render(){var d=kitDoc();if(!d)return;pages.style.zoom="";K.renderInto(pages,d);var avail=view.clientWidth-24,natural=pages.scrollWidth;if(avail>0&&natural>avail)pages.style.zoom=String(avail/natural)}'
+    + 'var xb=document.getElementById("xlsxButton"),eb=document.createElement("button");eb.type="button";eb.id="editButton";eb.textContent="✏ 内容を直す";eb.title="品名・金額・宛名などを直す（直し終わったら「✔ 直し終わる」）";'
+    + 'if(xb&&xb.parentNode)xb.parentNode.insertBefore(eb,xb.nextSibling);'
+    + 'eb.addEventListener("click",function(){var on=!root.classList.contains("kitEditing");root.classList.toggle("kitEditing",on);eb.textContent=on?"✔ 直し終わる":"✏ 内容を直す";if(!on)render();window.dispatchEvent(new Event("estimatelayoutchange"))});'
+    + 'var sel=document.getElementById("officeSelect");if(sel)sel.addEventListener("change",function(){setTimeout(render,0)});'
+    + 'document.addEventListener("click",async function(ev){var b=ev.target&&ev.target.closest&&ev.target.closest("#printButton,#pdfButton,#xlsxButton");if(!b)return;var d=kitDoc();if(!d)return;ev.stopImmediatePropagation();ev.preventDefault();'
+    + 'if(root.classList.contains("kitEditing"))render();var name=fileName();'
+    + 'if(b.id==="printButton"){K.openPrint(d,{title:name,fileName:name+".xlsx",autoPrint:true});window.estUnsaved=false;return}'
+    + 'if(b.id==="xlsxButton"){try{K.saveXlsx(d,name+".xlsx");window.estUnsaved=false}catch(e){alert("Excelの作成に失敗しました。")}return}'
+    + 'var libs=null;try{libs=window.opener&&window.opener.__taiyoPdfLibs}catch(e){libs=null}if(!libs||!libs.jsPDF||!libs.html2canvas){K.openPrint(d,{title:name,fileName:name+".xlsx",autoPrint:true});return}'
+    + 'var label=b.textContent;b.disabled=true;b.textContent="PDF作成中…";try{await K.pdf(d,name+".pdf",libs);window.estUnsaved=false}catch(e){alert("PDFの作成に失敗しました。印刷から「PDFとして保存」をお試しください。")}finally{b.disabled=false;b.textContent=label}},true);'
+    + 'render();window.addEventListener("resize",function(){if(!root.classList.contains("kitEditing"))render()})})();<\/script>';
+  return {css, body: '<div id="kitView" aria-label="御見積書"></div><script src="' + src + '"><\/script>' + js};
+}
+const simpleEstimateHtmlBeforeKit = simpleEstimateHtml;
+simpleEstimateHtml = function() {
+  let html = simpleEstimateHtmlBeforeKit.apply(this, arguments);
+  const kit = kitEstimateBridge();
+  if (html.indexOf('</style>') >= 0) html = html.replace('</style>', '</style>' + kit.css);
+  const at = html.lastIndexOf('</body>');
+  html = at >= 0 ? html.slice(0, at) + kit.body + html.slice(at) : html + kit.body;
+  return html;
+};
+simpleEstimateHtmlReadable = simpleEstimateHtml;
+/* kit-estimate-end */
 
 
 

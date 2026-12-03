@@ -91,6 +91,7 @@ const page = (over) => ({...blank, productName: '見本A', listPrice: '10000', l
   const [pop] = await Promise.all([ctx.waitForEvent('page'), p.getByRole('button', {name: '見積もり作成'}).click()]);
   await pop.waitForLoadState();
   await pop.waitForTimeout(600);
+  await pop.getByRole('button', {name: '✏ 内容を直す'}).click(); // 直せる見積書に切りかえる（初めは共通の御見積書の紙。2026-12-03）
   const ship = () => pop.evaluate(() => [...document.querySelectorAll('tr.shippingRow td')].slice(1).map((td) => td.textContent.trim()).join(' | '));
   const total = () => pop.evaluate(() => document.querySelector('.totalValue').textContent.trim());
   assert.equal(await ship(), '1 | ¥500 | ¥500 | ¥50');
@@ -143,6 +144,7 @@ const page = (over) => ({...blank, productName: '見本A', listPrice: '10000', l
   const [pop] = await Promise.all([ctx.waitForEvent('page'), p.getByRole('button', {name: '見積もり作成'}).click()]);
   await pop.waitForLoadState();
   await pop.waitForTimeout(600);
+  await pop.getByRole('button', {name: '✏ 内容を直す'}).click(); // 直せる見積書に切りかえる（初めは共通の御見積書の紙。2026-12-03）
   const yen = (t) => Number(String(t).replace(/[^0-9]/g, '')) || 0;
   const read = () => pop.evaluate(() => ({
     taxes: [...document.querySelectorAll('.estimateItemsTable [data-field^="tax-"]')].map((e) => e.textContent.trim()),
@@ -157,6 +159,13 @@ const page = (over) => ({...blank, productName: '見本A', listPrice: '10000', l
   await pop.locator('.toolbar').click({position: {x: 5, y: 5}});
   await pop.waitForTimeout(200);
   assert.equal(yen((await read()).total), 17610);
+  // 共通の御見積書（紙・印刷・PDF・Excel）も同じ合計（2026-12-03）。「✔ 直し終わる」で紙に戻ると、紙の御見積合計も同じ
+  const kit = await pop.evaluate(() => window.TaiyoEstimate.totals(window.opener.__taiyoKitDoc(document)));
+  assert.equal(kit.total, 17610, JSON.stringify(kit));
+  assert.equal(kit.taxTotal, yen(r1.tax));
+  await pop.getByRole('button', {name: '✔ 直し終わる'}).click();
+  assert.ok(await pop.locator('#kitView').isVisible());
+  assert.match(await pop.locator('#kitView').innerText(), /17,610/);
   console.log('④ 複数商品の見積書：手入力の合計があっても明細の和＝消費税・合計: OK');
   await ctx.close();
 }
