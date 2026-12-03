@@ -838,3 +838,12 @@
 - 確かめ：`test/estimate-kit.test.mjs`（3件）、`test/e2e-pages.mjs` の④に共通の紙の合計＝窓の合計、`test/e2e-xlsx.mjs` は御見積書の Excel を共通の形で確かめるように直した（zip が圧縮なので python で取り出して読む）。
   直せる欄を押すテストは先に「✏ 内容を直す」を押す。validate.py ALL VALID・recalc.py は空の行の金額の欄（原本どおり）だけ。PDF・印刷の画面を画像で見た。
 - 今後：見積書の窓を直すときは、直せる見積書（`.sheet`）と共通の紙の両方に届くか確かめる（紙は `readEstimateDoc` が読める所だけを出す）。部品を新しくしたら public/taiyo-estimate.js を写し直し、`KIT_ESTIMATE_VERSION` を上げる。
+
+### 60. 共通の紙の Excel が、開くと計算し直されて受注簿の合計とずれていた（2026-12-03 のデバッグ）
+- 起きたこと：受注簿で合計金額（税込）を打ち直した見積書を「Excel保存」すると、印刷は 10,551円なのに Excel を開くと 10,549円などになった。
+  非課税だけの見積書では、窓で打ち直した合計が印刷・Excel から消えていた。
+- 原因：共通の部品（特定福祉用具の `src/tokutei/estimateDoc.ts`）が、決めて渡した金額（`amount`）・消費税（`tax`）の行も「数量×単価」「数量×単価×税率」の式で書き、
+  式の答えだけを入れていた（`fullCalcOnLoad` なので Excel が捨てる）。`estimateKit.mjs` は差を課税の行の消費税にだけ足していた。
+- 直し：estimateDoc.ts は数量×単価と合わない行は金額を、そういう行があれば消費税も答えを書く（特定福祉用具 02c7297 → `npm run build:kit` → `public/taiyo-estimate.js`）。
+  estimateKit.mjs はどの行も非課税なら、差を金額のいちばん大きい行で受け持つ。
+- 今後：共通の部品を直したら build:kit して public/ に置く（同じ部品を使うほかのアプリにも置く）。Excel は recalc.py で「開いたあとの値」も確かめる。
