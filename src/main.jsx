@@ -626,9 +626,11 @@ function settingsFromPortal(settings) {
   return {
     ...settings,
     defaultBranchOffice: name,
+    // 設定で直した会社名・〒・住所・電話・FAX・所長は残し、空の欄だけ登録してある営業所の値で埋める
+    // （ユーザーの答え「お願いします」2026-12-03。前は開くたびに登録の値で上書きして、設定で直した電話番号などが戻った）
     branchOffices: settings.branchOffices.map(item => item.name === name
-      ? {...item, company: office.company, postal: office.postal, address: office.address,
-        tel: office.tel, fax: office.fax, manager: office.manager}
+      ? {...item, ...Object.fromEntries(['company', 'postal', 'address', 'tel', 'fax', 'manager']
+          .map(key => [key, String(item[key] ?? '').trim() ? item[key] : office[key]]))}
       : item),
   };
 }
