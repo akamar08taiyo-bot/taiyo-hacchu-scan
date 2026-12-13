@@ -8,9 +8,12 @@ const styles = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8
 test("入力途中の受注簿を自動保存する", () => {
   assert.match(source, /var DRAFT_KEY=`hatchu-ai-scan-draft-v1`/);
   // 打鍵が落ち着いてから保存する
-  assert.match(source, /setTimeout\(\(\)=>writeOrderDraft\(\{[\s\S]{0,200}savedAt:Date\.now\(\)[\s\S]{0,20}\}\),600\)/);
+  assert.match(source, /setTimeout\(\(\)=>writeOrderDraft\(\{[\s\S]{0,400}savedAt:Date\.now\(\)[\s\S]{0,20}\}\),600\)/);
   // 保存対象は受注簿・商品ページ・現在ページ・貼り付け画像
   assert.match(source, /order:e,multiSaved,multiPageIndex/);
+  // 入れてある商品のページを見ている間は、次の商品のページの書きかけ（multiDraft）も残す（2026-12-13 のデバッグ：前は閉じると消えた）
+  assert.match(source, /multiDraft:multiPageIndex<multiSaved\.length\?multiDraft:null,/);
+  assert.match(source, /\},\[e,multiSaved,multiPageIndex,multiDraft,i,draftOffer\]\);/);
   assert.match(source, /image:i&&i\.length<=DRAFT_IMAGE_LIMIT\?i:``/);
 });
 
@@ -21,6 +24,7 @@ test("中身が無いときは残さず、容量超過でも文字データは�
   // 画像つきで入らなければ画像を落として保存し直す（入力の保護を優先）
   assert.match(source, /\{\.\.\.draft,image:``\}/);
   assert.match(source, /_imgSnap,\.\.\.rest\}=page\|\|\{\};return rest/);
+  assert.match(source, /multiDraft:draft\.multiDraft\?\(\(\{_imgSnap,\.\.\.rest\}\)=>rest\)\(draft\.multiDraft\):draft\.multiDraft\}/);
 });
 
 test("次に開いたとき「続きから」か「新しく」を選べる", () => {
@@ -37,6 +41,8 @@ test("次に開いたとき「続きから」か「新しく」を選べる", ()
   assert.match(source, /t\(legacy\(\{\.\.\.Be,\.\.\.\(saved\.order\|\|\{\}\)\}\)\)/);
   assert.match(source, /setMultiSaved\(Array\.isArray\(saved\.multiSaved\)\?saved\.multiSaved\.map\(legacy\):\[\]\)/);
   assert.match(source, /if\(saved\.image\)a\(saved\.image\)/);
+  // 次の商品のページの書きかけも戻す
+  assert.match(source, /setMultiDraft\(saved\.multiDraft&&typeof saved\.multiDraft===`object`\?legacy\(saved\.multiDraft\):null\);/);
   // 新しく：押し間違いで失わないよう一度確認してから消す
   assert.match(source, /function discardOrderDraft\(\)/);
   assert.match(source, /if\(!window\.confirm\(`前回の入力[\s\S]{0,60}を削除して新しく始めます。よろしいですか？`\)\)return/);

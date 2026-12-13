@@ -5,6 +5,12 @@
 //   ② 単品の見積書の送料の行は数量1。欄を出入りしても送料が2倍にならない
 //   ③ 集計の明細の合計金額(税込)は各ページと同じ。販売合計(税込)は開いているページによらない
 //   ④ 複数商品の見積書も、受注簿で打った合計金額(税込)どおり（明細の消費税の和＝消費税）
+// 2026-12-13 の全体のデバッグで見つけた不具合の再発防止：
+//   ⑤ 入れてある商品のページで「商品を追加」を押しても、同じ商品が2つにならない
+//   ⑥ 設定を何も変えずに保存しても、手で打った販売単価は変わらない
+//   ⑦ 次の商品のページの書きかけは、ほかのページを見ている間に閉じても残る
+//   ⑧ ページが多くても題名・ボタンは1行、長いお知らせでも画像の欄の見出しが潰れない
+//   ⑨ 顧客名に「$&」があっても、見積書の窓の題名が崩れない
 // 架空のデータ（見本 花子・見本A/B）だけを使う。外への通信はしない。
 import {createServer} from 'node:http';
 import {existsSync, readFileSync} from 'node:fs';
@@ -167,6 +173,118 @@ const page = (over) => ({...blank, productName: '見本A', listPrice: '10000', l
   assert.ok(await pop.locator('#kitView').isVisible());
   assert.match(await pop.locator('#kitView').innerText(), /17,610/);
   console.log('④ 複数商品の見積書：手入力の合計があっても明細の和＝消費税・合計: OK');
+  await ctx.close();
+}
+
+// ここから 2026-12-13 の全体のデバッグで見つけた不具合の再発防止
+const S = '(//section[@aria-label="販売受注簿入力"])[1]';
+const mgmt = (p, label) => p.locator(`xpath=${S}//dt[normalize-space()="${label}"]/following-sibling::dd[1]//*[self::input or self::select]`).first();
+const productName = (p) => p.locator(`xpath=${S}//div[contains(@class, "productNameBlock")]/textarea`).first();
+const navText = async (p) => (await p.getByRole('navigation', {name: '商品ページ'}).first().innerText()).replace(/\s+/g, ' ').trim();
+const summaryNames = (p) => p.evaluate(() => [...document.querySelectorAll('.multiSummarySheet .multiSummaryTable tbody tr')].map((tr) => tr.children[0].textContent.trim()));
+
+// ⑤ 入れてある商品のページ（1/3）で「商品を追加」を押しても、同じ商品が2つにならない（次の商品を入れるページへ移るだけ）
+// ⑦ 次の商品のページの書きかけは、入れてある商品のページを見ている間に閉じても残る
+{
+  const a = page({productName: '見本A', _multiId: 'a'});
+  const b = page({productName: '見本B', _multiId: 'b'});
+  const draft = {order: a, multiSaved: [a, b], multiPageIndex: 0, image: '', pricing: 2, savedAt: Date.now()};
+  const {ctx, page: p} = await open({'hatchu-ai-scan-draft-v1': draft});
+  await p.getByRole('button', {name: '続きから入力する'}).click();
+  await p.waitForTimeout(300);
+  await p.getByRole('button', {name: '商品を追加'}).first().click();
+  await p.waitForTimeout(300);
+  assert.equal(await navText(p), '1/3 2/3 3/3', 'ページは増えない');
+  assert.deepEqual(await summaryNames(p), ['見本A', '見本B'], '見本A が2つにならない');
+  assert.equal(await productName(p).inputValue(), '', '次の商品を入れるページ（3/3）に移る');
+  console.log('⑤ 入れてある商品のページで「商品を追加」を押しても、同じ商品が2つにならない: OK');
+
+  await productName(p).fill('見本C 書きかけ');
+  await goPage(p, '1/3');
+  await p.waitForTimeout(1000); // 下書きの保存（600ms）を待つ
+  await p.reload();
+  await p.waitForTimeout(600);
+  await p.getByRole('button', {name: '続きから入力する'}).click();
+  await p.waitForTimeout(300);
+  assert.equal(await productName(p).inputValue(), '見本A', '閉じる前に見ていたページ');
+  await goPage(p, '3/3');
+  await p.waitForTimeout(200);
+  assert.equal(await productName(p).inputValue(), '見本C 書きかけ', '次の商品のページの書きかけが残っている');
+  console.log('⑦ 次の商品のページの書きかけは、ほかのページを見ている間に閉じても残る: OK');
+  await ctx.close();
+}
+
+// ⑥ 設定を何も変えずに「保存」しても、手で打った販売単価は変わらない。割引率を変えて保存したら、その率で作り直す
+{
+  const draft = {order: page({saleUnitPrice: 7500, discountRate: 25}), multiSaved: [], multiPageIndex: 0, image: '', pricing: 2, savedAt: Date.now()};
+  const {ctx, page: p} = await open({'hatchu-ai-scan-draft-v1': draft});
+  await p.getByRole('button', {name: '続きから入力する'}).click();
+  await p.waitForTimeout(300);
+  assert.equal(await mgmt(p, '販売単価(税抜)').inputValue(), '7500');
+  await p.getByRole('button', {name: '⚙ 設定'}).click();
+  await p.getByRole('button', {name: '保存', exact: true}).click();
+  await p.waitForTimeout(300);
+  assert.equal(await mgmt(p, '販売単価(税抜)').inputValue(), '7500', '何も変えずに保存 → 販売単価はそのまま');
+  assert.equal(await mgmt(p, '送料込合計(税込)').inputValue(), '8250');
+  await p.getByRole('button', {name: '⚙ 設定'}).click();
+  await p.locator('xpath=//label[contains(., "割引率で計算")]//input[@type="number"]').fill('10');
+  await p.getByRole('button', {name: '保存', exact: true}).click();
+  await p.waitForTimeout(300);
+  assert.equal(await mgmt(p, '販売単価(税抜)').inputValue(), '9000', '割引率を変えて保存 → その率で作り直す（今までどおり）');
+  console.log('⑥ 設定を何も変えずに保存しても、手で打った販売単価は変わらない: OK');
+  await ctx.close();
+}
+
+// ⑧ ページが多い（住宅改修の部材12点）とき：題名・「商品を追加」「このページを削除」は1行のまま、ページの切り替えは枠の中で折り返す。
+//    長いお知らせ（仕切り未入力）が出ても、画像の欄の見出しが1文字幅に潰れず、文が切れない（1366px・1024px・390px）
+for (const viewport of [{width: 1366, height: 900}, {width: 1024, height: 768}, {width: 390, height: 844}]) {
+  const items = Array.from({length: 12}, (_, i) => ({productName: `見本の部材${i + 1}`, modelNumber: `M-${i + 1}`, quantity: i + 1, unit: '本', listPrice: 1000, cost: i === 5 ? '' : 600}));
+  const data = {kind: 'taiyo-jutaku-order', v: 1, createdAt: Date.now(), customerName: '見本 花子', items};
+  const {ctx, page: p} = await open({'taiyo-hacchu-import-v1': data}, `${base}?from=jutaku`);
+  await p.setViewportSize(viewport);
+  await p.getByRole('button', {name: '受注簿に入れる'}).click();
+  await p.waitForTimeout(300);
+  await p.getByRole('button', {name: '🖨 印刷'}).click(); // 仕切り未入力の部材があるので、長いお知らせが出る
+  await p.waitForTimeout(300);
+  const m = await p.evaluate(() => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return {left: r.left, right: r.right, height: r.height};
+    };
+    const row = document.querySelector('section[aria-label="販売受注簿入力"] .orderTitleWithAdd');
+    const sheet = row.closest('.orderEntrySheet').getBoundingClientRect();
+    const status = document.querySelector('.imagePanel .panelHead .status');
+    const panel = document.querySelector('.imagePanel').getBoundingClientRect();
+    return {
+      title: box(row.querySelector('h2')), nav: box(row.querySelector('nav')), add: box(row.querySelector('.addProductNearTitle')), del: box(row.querySelector('.deleteProductNearTitle')),
+      sheet: {left: sheet.left, right: sheet.right}, status: {text: status.textContent, ...box(status)}, heading: box(document.querySelector('.imagePanel .panelHead h2')), panel: {left: panel.left, right: panel.right},
+      page: {scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth},
+    };
+  });
+  const w = viewport.width;
+  assert.ok(m.title.height < 40, `${w}px: 題名は1行（高さ ${m.title.height}）`);
+  assert.ok(m.add.height < 50 && m.del.height < 50, `${w}px: 「商品を追加」「このページを削除」は1行（高さ ${m.add.height}・${m.del.height}）`);
+  for (const [name, b] of [['題名', m.title], ['ページの切り替え', m.nav], ['商品を追加', m.add], ['このページを削除', m.del]]) {
+    assert.ok(b.left >= m.sheet.left - 1 && b.right <= m.sheet.right + 1, `${w}px: ${name}は受注簿の枠の中（${b.left}〜${b.right}／枠 ${m.sheet.left}〜${m.sheet.right}）`);
+  }
+  assert.match(m.status.text, /^仕切り未入力の商品があります/);
+  assert.ok(m.heading.height < 40, `${w}px: 見出し「画像」は横に1行（高さ ${m.heading.height}）`);
+  assert.ok(m.status.right <= m.panel.right && m.status.left >= m.panel.left, `${w}px: お知らせは画像の欄の中（切れない）`);
+  assert.ok(m.page.scroll <= m.page.client, `${w}px: 横にはみ出さない`);
+  await ctx.close();
+}
+console.log('⑧ ページが多くても題名・ボタンは1行・長いお知らせでも見出しが潰れない（1366・1024・390px）: OK');
+
+// ⑨ 顧客名に「$&」があっても、見積書の窓の題名（PDF・Excel の名前）が崩れない
+{
+  const draft = {order: page({customerName: '見本 $& 花子'}), multiSaved: [], multiPageIndex: 0, image: '', pricing: 2, savedAt: Date.now()};
+  const {ctx, page: p} = await open({'hatchu-ai-scan-draft-v1': draft});
+  await p.getByRole('button', {name: '続きから入力する'}).click();
+  await p.waitForTimeout(300);
+  const [pop] = await Promise.all([ctx.waitForEvent('page'), p.getByRole('button', {name: '見積もり作成'}).click()]);
+  await pop.waitForLoadState();
+  assert.equal(await pop.title(), '見本 $& 花子御見積');
+  console.log('⑨ 顧客名に「$&」があっても見積書の窓の題名が崩れない: OK');
   await ctx.close();
 }
 

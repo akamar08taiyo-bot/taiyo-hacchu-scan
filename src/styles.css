@@ -527,10 +527,13 @@ button:hover {
 
 .orderTitleWithAdd h2 {
   margin: 0;
+  /* ページが多いときも題名は1行（ページの切り替えのほうを折り返す。下の .multiPageNav） */
+  white-space: nowrap;
 }
 
 .addProductNearTitle {
   justify-self: end;
+  white-space: nowrap;
   padding: 9px 14px;
   border: 1px solid #6ee7b7;
   border-radius: 6px;
@@ -548,6 +551,7 @@ button:hover {
 /* 削除は白（申請書・見積書作成と同じ。消す前に確かめる） */
 .deleteProductNearTitle {
   justify-self: end;
+  white-space: nowrap;
   padding: 9px 14px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
@@ -563,9 +567,14 @@ button:hover {
 }
 
 /* ページの切り替え（1/3 2/3 3/3）：申請書・見積書作成の様邸のタブと同じ（選んでいるページは濃い緑の地に白い字） */
+/* ページが多いとき（住宅改修の部材10点など）は折り返す。前は1行のまま横に伸び、題名が欠け、「商品を追加」「このページを削除」が
+   1文字ずつ縦に並んだ（1366px で10点から、1024px で5点から。2026-12-13 のデバッグ） */
 .multiPageNav {
   justify-self: center;
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  min-width: 0;
   align-items: center;
   gap: 0;
   padding: 0;
@@ -1281,14 +1290,18 @@ button:hover {
   font-size: 16px;
 }
 
+/* 画像の欄の見出しの横のお知らせ。長い文（「仕切り未入力の商品があります。各商品の仕切り(税抜)を入力してください」など）は折り返す。
+   前は1行のまま横に伸び、見出し「画像」が1文字ずつ縦に並び、スマホの幅では文の終わりが切れて読めなかった（2026-12-13 のデバッグ）。
+   見出しの分（96px と間の 10px）は残す。短い文（16字まで）は今までどおり1行 */
 .status {
+  flex: 0 0 auto;
+  max-width: calc(100% - 106px);
   padding: 4px 8px;
-  border-radius: 999px;
+  border-radius: 14px;
   background: #ecfdf5;
   color: #065f46;
   font-size: 12px;
   font-weight: 800;
-  white-space: nowrap;
 }
 
 .imagePasteArea {
